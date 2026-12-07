@@ -1,0 +1,25 @@
+# Runtime data: keys, user store, logs. NEVER commit.
+data/
+
+# Keys anywhere
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.env
+
+# Tests / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.ruff_cache/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

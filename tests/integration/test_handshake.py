@@ -1,0 +1,1 @@
+"""Handshake integration tests (Adam)."""
