@@ -1,17 +1,16 @@
-# Replace the <...-github> placeholders with real GitHub usernames.
-/scs/crypto/symmetric.py   @<mohammed-github>
-/scs/crypto/worker.py      @<mohammed-github>
-/scs/crypto/hashing.py     @<mohammed-github>
-/scs/crypto/asymmetric.py  @<youssef-github>
-/scs/keymgmt/              @<youssef-github>
+/scs/crypto/symmetric.py   @Sameh184
+/scs/crypto/worker.py      @Sameh184
+/scs/crypto/hashing.py     @Sameh184
+/scs/crypto/asymmetric.py  @weloo11
+/scs/keymgmt/              @weloo11
 /scs/auth/                 @karimmarwanw
 /scs/net/                  @Adamheshmat
-/scs/net/chatlog.py        @<mohammed-github>
+/scs/net/chatlog.py        @Sameh184
 /scs/__main__.py           @karimmarwanw
 /README.md                 @karimmarwanw
-/scripts/                  @<mohammed-github>
+/scripts/                  @Sameh184
 /docs/report/              @Adamheshmat
-/docs/slides/              @<mohammed-github>
+/docs/slides/              @Sameh184
 /PLAN.md                   @Adamheshmat
 /scs/errors.py             @Adamheshmat
 /scs/config.py             @Adamheshmat
