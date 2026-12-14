@@ -11,7 +11,8 @@ from Crypto.PublicKey import RSA
 from Crypto.PublicKey.RSA import RsaKey
 from Crypto.Signature import pss
 
-from scs.errors import IntegrityError
+from scs.crypto.hashing import sha256
+from scs.errors import IntegrityError, KeyStoreError
 
 MIN_RSA_BITS = 2048
 
@@ -55,17 +56,29 @@ def verify_signature(public_key: RsaKey, data: bytes, signature: bytes) -> bool:
 
 def public_key_to_pem(public_key: RsaKey) -> bytes:
     """Export a public key as PEM bytes."""
-    raise NotImplementedError
+    # publickey() drops the private half, in case a private key is passed by mistake.
+    return public_key.publickey().export_key("PEM")
 
 
 def public_key_from_pem(pem: bytes) -> RsaKey:
-    """Import a public key from PEM bytes. Raises KeyStoreError if invalid."""
-    raise NotImplementedError
+    """Import a public key from PEM bytes. Raises KeyStoreError if invalid,
+    if it is a private key, or if it is smaller than 2048 bits."""
+    try:
+        key = RSA.import_key(pem)
+    except (ValueError, IndexError, TypeError) as exc:
+        raise KeyStoreError("not a valid RSA public key") from exc
+    if key.has_private():
+        raise KeyStoreError("expected a public key, got a private key")
+    # The PEM may come from the network, so a weak key must not be accepted.
+    if key.size_in_bits() < MIN_RSA_BITS:
+        raise KeyStoreError(f"RSA keys must be at least {MIN_RSA_BITS} bits")
+    return key
 
 
 def fingerprint(public_key: RsaKey) -> str:
     """SHA-256 of the DER public key, as 'AB:CD:...' (first 16 bytes) for display."""
-    raise NotImplementedError
+    digest = sha256(public_key.publickey().export_key("DER"))
+    return digest[:16].hex(":").upper()
 
 
 def hybrid_encrypt(public_key: RsaKey, plaintext: bytes) -> dict[str, str]:
