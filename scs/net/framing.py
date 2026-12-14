@@ -30,7 +30,7 @@ def recv_frame(sock: socket.socket) -> dict:
     body = _recv_exact(sock, length)
     try:
         obj = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:  # huge numbers, deep nesting
         raise ProtocolError("frame is not valid UTF-8 JSON") from exc
     if not isinstance(obj, dict):
         raise ProtocolError("frame must be a JSON object")

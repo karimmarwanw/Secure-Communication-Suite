@@ -10,10 +10,11 @@ import threading
 
 import pytest
 
-from scs.crypto.symmetric import generate_key
+from scs.crypto.symmetric import encrypt, generate_key
 from scs.errors import IntegrityError, ProtocolError
 from scs.net.framing import recv_frame, send_frame
 from scs.net.secure_channel import SecureChannel
+from tests.helpers import DEEP_JSON, HUGE_NUMBER_JSON, flip_byte
 
 C2S = generate_key()  # client -> server key
 S2C = generate_key()  # server -> client key
@@ -59,12 +60,6 @@ def _capture(client, tap, *msgs):
         client.send(m)
         frames.append(recv_frame(tap))
     return frames
-
-
-def _flip_byte(b64: str) -> str:
-    raw = bytearray(base64.b64decode(b64))
-    raw[0] ^= 0x01
-    return base64.b64encode(bytes(raw)).decode()
 
 
 # ------------------------------------------------------------------ normal use
@@ -129,7 +124,7 @@ def test_reordered_frame_is_rejected(mitm):
 def test_tampered_frame_is_rejected(mitm, field):
     client, tap, inject, server = mitm
     (f1,) = _capture(client, tap, {"text": "meet at 3 pm"})
-    f1[field] = _flip_byte(f1[field])
+    f1[field] = flip_byte(f1[field])
     send_frame(inject, f1)
     with pytest.raises(IntegrityError):
         server.recv()
@@ -185,6 +180,20 @@ def test_malformed_frame_is_rejected(mitm, frame):
         server.recv()
 
 
+@pytest.mark.parametrize("plaintext", [HUGE_NUMBER_JSON, DEEP_JSON], ids=["huge number", "deep"])
+def test_encrypted_json_that_breaks_the_parser_is_rejected(mitm, plaintext):
+    """The sender has the right key but is hostile: anyone can finish a handshake."""
+    _, _, inject, server = mitm
+    blob = encrypt(C2S, plaintext, aad=b"SCS1|C2S|1").to_dict()
+    frame = {"type": "ENC", "seq": 1, "nonce": blob["nonce"]}
+    frame |= {"ct": blob["ciphertext"], "tag": blob["tag"]}
+    t = threading.Thread(target=send_frame, args=(inject, frame))
+    t.start()
+    with pytest.raises(ProtocolError):
+        server.recv()
+    t.join()
+
+
 def test_missing_ciphertext_is_rejected(mitm):
     client, tap, inject, server = mitm
     (f1,) = _capture(client, tap, {"text": "hi"})
@@ -198,7 +207,7 @@ def test_channel_keeps_working_after_a_rejected_frame(mitm):
     """A bad frame does not move the counter, so the real next frame is still accepted."""
     client, tap, inject, server = mitm
     (f1,) = _capture(client, tap, {"n": 1})
-    bad = dict(f1, ct=_flip_byte(f1["ct"]))
+    bad = dict(f1, ct=flip_byte(f1["ct"]))
     send_frame(inject, bad)
     with pytest.raises(IntegrityError):
         server.recv()
