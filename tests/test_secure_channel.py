@@ -99,6 +99,61 @@ def test_threads_can_send_at_the_same_time(direct):
         assert [m["n"] for m in got if m["from"] == name] == list(range(50))
 
 
+# ------------------------------------------------------------------ rekey
+
+
+def test_rekey_changes_both_keys_and_messages_keep_flowing(direct):
+    client, server = direct
+    server.send({"n": 0})  # still on the way, encrypted with the old key
+    client.rekey()
+    client.send({"n": 1})
+    assert server.recv() == {"n": 1}
+    server.send({"n": 2})
+    assert [client.recv(), client.recv()] == [{"n": 0}, {"n": 2}]
+
+    assert client.send_key == server.recv_key
+    assert server.send_key == client.recv_key
+    assert not {client.send_key, server.send_key} & {C2S, S2C}
+
+
+def test_both_sides_can_rekey_at_the_same_time(direct):
+    client, server = direct
+    client.rekey()
+    server.rekey()
+    client.send({"n": 1})
+    server.send({"n": 2})
+    assert server.recv() == {"n": 1}
+    assert client.recv() == {"n": 2}
+    client.send({"n": 3})
+    assert server.recv() == {"n": 3}
+
+
+def test_keys_change_by_themselves_after_many_messages(direct, monkeypatch):
+    monkeypatch.setattr("scs.net.secure_channel.REKEY_AFTER_MESSAGES", 3)
+    client, server = direct
+    keys = []
+    for n in range(7):
+        client.send({"n": n})
+        assert server.recv() == {"n": n}
+        keys.append(server.recv_key)
+    assert [keys.count(k) for k in dict.fromkeys(keys)] == [3, 3, 1]
+
+
+def test_rekey_while_other_threads_are_sending(direct):
+    client, server = direct
+    threads = [
+        threading.Thread(target=lambda: [client.send({"n": n}) for n in range(50)])
+        for _ in range(2)
+    ]
+    threads.insert(1, threading.Thread(target=client.rekey))
+    for t in threads:
+        t.start()
+    got = [server.recv()["n"] for _ in range(100)]
+    for t in threads:
+        t.join()
+    assert sorted(got) == sorted([*range(50)] * 2)
+
+
 # ------------------------------------------------------------------ attacks
 
 
