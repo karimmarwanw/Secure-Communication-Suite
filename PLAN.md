@@ -470,6 +470,7 @@ class SecureChannel:
     def __init__(self, sock, send_key: bytes, recv_key: bytes, is_server: bool): ...
     def send(self, msg: dict) -> None:      # JSON-encodes msg, encrypts with symmetric.encrypt
     def recv(self) -> dict:                 # IntegrityError / ProtocolError on any problem
+    def rekey(self) -> None:                # new keys for both directions, see REKEY in section 6.1
     def close(self) -> None:
 ```
 
@@ -495,12 +496,14 @@ class ChatServer:
     def shutdown(self) -> None:
 
 class ChatClient:
-    def __init__(self, host: str, port: int): ...
+    def __init__(self, host: str, port: int, *, known_hosts: KnownHosts | None = None): ...
     def connect(self) -> None:              # runs client_handshake
     def register(self, username: str, password: str) -> None:
     def login(self, username: str, password: str) -> str:            # returns token
     def login_with_certificate(self, username: str, private_key: RsaKey) -> str:
     def send_chat(self, text: str, to: str | None = None) -> None:   # None = broadcast
+    def request_users(self) -> None:        # the USERS answer goes to on_message
+    def rekey(self) -> None:
     def receive_loop(self, on_message: Callable[[dict], None]) -> None:
     def close(self) -> None:
 
@@ -655,6 +658,8 @@ Client                                             Server
   |  EncryptedChatLog.append(entry)                  |  (data at rest)
   |  REKEY {...} / LOGOUT {token}                    |
 ```
+
+`REKEY {reply}` is sent by `SecureChannel` itself, as the last message under the old key. The sender then derives its next key from the old one with HKDF (like the TLS 1.3 KeyUpdate), and the receiver does the same. `reply: true` asks the other side to change its key too. It also happens automatically after `REKEY_AFTER_MESSAGES` messages.
 
 `transcript_hash = sha256(HELLO bytes || KEY_EXCHANGE bytes)`. The `KEY_ACK` signature stops a man in the middle from swapping the server key.
 
