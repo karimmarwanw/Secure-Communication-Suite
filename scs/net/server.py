@@ -10,9 +10,10 @@ import time
 
 from scs.auth.sessions import SessionManager
 from scs.auth.userstore import UserStore
-from scs.crypto.hashing import verify_sha256
+from scs.crypto.hashing import sha256_hex, verify_sha256
 from scs.errors import AuthenticationError, IntegrityError, ProtocolError, SCSError
 from scs.keymgmt.keystore import KeyStore
+from scs.net.framing import disconnect
 from scs.net.protocol import (
     AUTH_FAIL,
     BROADCAST,
@@ -27,6 +28,7 @@ from scs.net.secure_channel import SecureChannel
 SERVER_KEY_NAME = "server"
 HANDSHAKE_TIMEOUT_SECONDS = 10
 ACCEPT_POLL_SECONDS = 0.2  # how quickly serve_forever notices shutdown()
+MAX_CONNECTIONS = 100
 MAX_REASON_CHARS = 200
 MAX_TEXT_CHARS = 10_000
 MAX_WAITING_MESSAGES = 100  # a client that falls further behind is disconnected
@@ -43,6 +45,7 @@ class _Client:
     def __init__(self, channel: SecureChannel) -> None:
         self.channel = channel
         self.username: str | None = None  # set while the user is online
+        self.token: str | None = None  # the login behind username
         self.replaced = False  # the same user connected again somewhere else
         self._waiting: queue.Queue[dict | None] = queue.Queue(MAX_WAITING_MESSAGES)
         threading.Thread(target=self._deliver_waiting, daemon=True).start()
@@ -53,7 +56,7 @@ class _Client:
             self._waiting.put_nowait(msg)
         except queue.Full:
             log.warning("%s is too slow, connection closed", self.username)
-            _disconnect(self.channel.sock)
+            disconnect(self.channel.sock)
 
     def refuse(self, reason: str) -> None:
         """Send an ERROR. The reason may quote what the client sent, so it is cut short."""
@@ -72,7 +75,7 @@ class _Client:
             while (msg := self._waiting.get()) is not None:
                 self.channel.send(msg)
         except (SCSError, OSError):
-            _disconnect(self.channel.sock)
+            disconnect(self.channel.sock)
 
 
 class ChatServer:
@@ -81,7 +84,8 @@ class ChatServer:
     ``host`` and ``port`` are the address it listens on; with port 0 the system picks a free
     port and ``port`` holds the real one."""
 
-    # shortcut: no limit on connections, add one before running this on a public network
+    # shortcut: one peer can use up all MAX_CONNECTIONS, limit them per address before
+    # running this on a public network
 
     def __init__(
         self,
@@ -116,23 +120,27 @@ class ChatServer:
                     log.error("cannot accept a client: %s", exc)
                     time.sleep(ACCEPT_POLL_SECONDS)  # e.g. too many open files: let some close
                 continue
+            with self._lock:
+                refused = len(self._connections) >= MAX_CONNECTIONS or self._stopping.is_set()
+                if not refused:
+                    self._connections.add(sock)
+            if refused:
+                log.warning("%s: connection refused, the server is full or stopping", address)
+                sock.close()
+                continue
             threading.Thread(target=self._serve_client, args=(sock, address), daemon=True).start()
 
     def shutdown(self) -> None:
         """Stop accepting and close all client connections."""
         self._stopping.set()
-        _disconnect(self._listener)  # on Linux, close() alone waits for the running accept()
+        disconnect(self._listener)  # on Linux, close() alone waits for the running accept()
         self._listener.close()
         with self._lock:
             for sock in self._connections:
-                _disconnect(sock)
+                disconnect(sock)
 
     def _serve_client(self, sock: socket.socket, address: tuple) -> None:
         """Serve one client until it leaves. Whatever goes wrong ends only this connection."""
-        with self._lock:
-            self._connections.add(sock)
-            if self._stopping.is_set():  # accepted just before shutdown() closed the others
-                _disconnect(sock)
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT_SECONDS)
             channel = server_handshake(sock, self._key)
@@ -173,13 +181,11 @@ class ChatServer:
             self.sessions.revoke(token)
             self._set_offline(client)
             return
-        self._set_online(client, username)
+        self._set_online(client, username, token)
         if kind == CHAT:
             self._forward_chat(client, username, msg)
         else:
-            with self._lock:
-                online = sorted(self._online)
-            client.channel.send({"type": USERS, "users": online})
+            client.channel.send({"type": USERS, "users": sorted(self._online_now())})
 
     def _forward_chat(self, client: _Client, sender: str, msg: dict) -> None:
         """Check a CHAT message and pass it on to one user, or to all others if to is None."""
@@ -196,11 +202,11 @@ class ChatServer:
         if not verify_sha256(data, msg.get("sha256")):
             raise IntegrityError("the digest does not match the text")
 
-        with self._lock:
-            if to is None:
-                receivers = [c for name, c in self._online.items() if name != sender]
-            else:
-                receivers = [self._online[to]] if to in self._online else []
+        online = self._online_now()
+        if to is None:
+            receivers = [c for name, c in online.items() if name != sender]
+        else:
+            receivers = [online[to]] if to in online else []
         if to is not None and not receivers:
             client.refuse(f"{to} is not online")
         for receiver in receivers:
@@ -210,16 +216,28 @@ class ChatServer:
                     "from": sender,
                     "to": to,
                     "text": text,
-                    "sha256": msg["sha256"],
+                    "sha256": sha256_hex(data),  # not the sender's copy: it can be padded
                     "ts": time.time(),
                 }
             )
 
-    def _set_online(self, client: _Client, username: str) -> None:
+    def _online_now(self) -> dict[str, _Client]:
+        """Everyone online. Users whose login expired or was revoked are removed first."""
+        with self._lock:
+            for name, client in list(self._online.items()):
+                try:
+                    self.sessions.validate(client.token)
+                except AuthenticationError:
+                    del self._online[name]
+                    client.username = None
+            return dict(self._online)
+
+    def _set_online(self, client: _Client, username: str, token: str) -> None:
         """Connect username to this client. An older connection of the same user is closed."""
         with self._lock:
             if client.replaced:
                 raise ConnectionError("replaced by a newer login")
+            client.token = token
             if client.username == username:
                 return
             if client.username is not None:  # the same connection changed user
@@ -228,7 +246,7 @@ class ChatServer:
             if old is not None:
                 old.replaced = True
                 old.username = None
-                _disconnect(old.channel.sock)
+                disconnect(old.channel.sock)
             client.username = username
             self._online[username] = client
 
@@ -237,11 +255,3 @@ class ChatServer:
             if client.username is not None:
                 del self._online[client.username]
                 client.username = None
-
-
-def _disconnect(sock: socket.socket) -> None:
-    """End the connection. This wakes up the thread that is waiting on sock."""
-    try:
-        sock.shutdown(socket.SHUT_RDWR)
-    except OSError:
-        pass  # already disconnected

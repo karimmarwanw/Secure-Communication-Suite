@@ -21,7 +21,7 @@ from Crypto.Protocol.KDF import HKDF
 from scs.config import AES_KEY_BYTES, REKEY_AFTER_MESSAGES
 from scs.crypto.symmetric import EncryptedBlob, decrypt, encrypt
 from scs.errors import ProtocolError
-from scs.net.framing import recv_frame, send_frame
+from scs.net.framing import disconnect, recv_frame, send_frame
 
 REKEY = "REKEY"
 
@@ -128,10 +128,7 @@ class SecureChannel:
 
     def close(self) -> None:
         """Close the connection. A recv() waiting in another thread ends with an error."""
-        try:
-            self.sock.shutdown(socket.SHUT_RDWR)  # close() alone does not wake up that recv()
-        except OSError:
-            pass  # already disconnected
+        disconnect(self.sock)
         self.sock.close()
 
 

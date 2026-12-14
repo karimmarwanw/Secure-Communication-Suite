@@ -164,6 +164,34 @@ def test_newer_login_replaces_the_older_one(join):
     assert new.channel.recv()["text"] == "hi"
 
 
+def test_digest_is_not_copied_from_the_sender(join):
+    """Padding is ignored by the check, but could make the message too big for the receivers."""
+    adam, karim = join("adam"), join("karim")
+    adam.request("CHAT", text="hi", sha256=" " * 1000 + sha256_hex(b"hi"))
+    assert karim.channel.recv()["sha256"] == sha256_hex(b"hi")
+
+
+def test_user_whose_login_ended_gets_no_more_messages(running_server, join):
+    adam, karim, youssef = join("adam"), join("karim"), join("youssef")
+    running_server.sessions.revoke_user("karim")
+    adam.chat("to all")
+    assert youssef.channel.recv()["text"] == "to all"
+    adam.chat("private", to="karim")
+    assert adam.channel.recv()["type"] == "ERROR"
+    assert adam.users() == ["adam", "youssef"]
+    karim.request("USERS")
+    assert karim.channel.recv()["type"] == "AUTH_FAIL"  # and no chat message before it
+
+
+def test_new_login_on_the_same_connection_keeps_the_user_online(running_server, join):
+    adam, karim = join("adam"), join("karim")
+    old_token, karim.token = karim.token, running_server.sessions.issue("karim")
+    karim.users()
+    running_server.sessions.revoke(old_token)
+    adam.chat("hi", to="karim")
+    assert karim.channel.recv()["text"] == "hi"
+
+
 def test_chat_keeps_working_after_a_rekey(join):
     adam, karim = join("adam"), join("karim")
     adam.channel.rekey()
@@ -285,6 +313,22 @@ def test_quiet_user_is_not_cut_off_after_the_handshake(connect, monkeypatch):
     with pytest.raises(TimeoutError):  # nothing arrives: no message and no close
         channel.recv()
     assert _is_served(channel)
+
+
+def test_too_many_connections_are_refused(open_socket, connect, monkeypatch):
+    monkeypatch.setattr(server_module, "MAX_CONNECTIONS", 2)
+    first, second = connect(), connect()
+    _assert_closed(open_socket())
+    assert _is_served(first) and _is_served(second)
+
+    first.close()  # makes room for one more
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            assert _is_served(connect())
+            return
+        except ConnectionError:
+            assert time.monotonic() < deadline
 
 
 def test_server_survives_a_failed_accept(running_server, connect, monkeypatch):
