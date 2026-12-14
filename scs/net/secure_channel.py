@@ -80,7 +80,7 @@ class SecureChannel:
         # 4. The plaintext must be a JSON object.
         try:
             msg = json.loads(plaintext.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (ValueError, RecursionError) as exc:  # huge numbers, deep nesting
             raise ProtocolError("decrypted message is not valid JSON") from exc
         if not isinstance(msg, dict):
             raise ProtocolError("decrypted message must be a JSON object")

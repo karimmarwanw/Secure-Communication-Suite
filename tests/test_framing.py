@@ -9,6 +9,7 @@ import pytest
 from scs.config import MAX_FRAME_BYTES
 from scs.errors import ProtocolError
 from scs.net.framing import recv_frame, send_frame
+from tests.helpers import DEEP_JSON, HUGE_NUMBER_JSON
 
 
 @pytest.fixture
@@ -91,6 +92,15 @@ def test_bad_body_rejected(pair, body):
     a.sendall(struct.pack(">I", len(body)) + body)
     with pytest.raises(ProtocolError):
         recv_frame(b)
+
+
+@pytest.mark.parametrize("body", [HUGE_NUMBER_JSON, DEEP_JSON], ids=["huge number", "deep"])
+def test_json_that_breaks_the_parser_is_rejected(pair, body):
+    a, b = pair
+    t = _in_thread(a.sendall, struct.pack(">I", len(body)) + body)
+    with pytest.raises(ProtocolError):
+        recv_frame(b)
+    t.join()
 
 
 def test_partial_reads_one_byte_at_a_time(pair):
