@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 
+from scs.auth.handlers import AuthHandlers
 from scs.auth.sessions import SessionManager
 from scs.auth.userstore import UserStore
 from scs.crypto.hashing import sha256_hex, verify_sha256
@@ -17,9 +18,13 @@ from scs.net.framing import disconnect
 from scs.net.protocol import (
     AUTH_FAIL,
     BROADCAST,
+    CERT_LOGIN,
+    CERT_LOGIN_START,
     CHAT,
     ERROR,
+    LOGIN,
     LOGOUT,
+    REGISTER,
     USERS,
     server_handshake,
 )
@@ -33,6 +38,7 @@ MAX_REASON_CHARS = 200
 MAX_TEXT_CHARS = 10_000
 MAX_WAITING_MESSAGES = 100  # a client that falls further behind is disconnected
 
+LOGIN_TYPES = (REGISTER, LOGIN, CERT_LOGIN_START, CERT_LOGIN)  # handled by Karim's AuthHandlers
 NEEDS_LOGIN = (CHAT, USERS, LOGOUT)
 
 log = logging.getLogger(__name__)
@@ -99,6 +105,7 @@ class ChatServer:
         """Store dependencies, load the server key (created on first run) and open the port."""
         self.users = users
         self.sessions = sessions
+        self.auth = AuthHandlers(users, sessions)
         self._key = keystore.get_or_create(SERVER_KEY_NAME, key_password)
         self._listener = socket.create_server((host, port))
         self._listener.settimeout(ACCEPT_POLL_SECONDS)
@@ -173,6 +180,12 @@ class ChatServer:
 
     def _handle(self, client: _Client, msg: dict) -> None:
         kind = msg.get("type")
+        if kind in LOGIN_TYPES:
+            reply = self.auth.handle(msg)
+            client.channel.send(reply)
+            if "token" in reply:  # logged in: from now on the user gets messages
+                self._set_online(client, reply["username"], reply["token"])
+            return
         if kind not in NEEDS_LOGIN:
             raise ProtocolError("unknown message type")
         token = msg.get("token")

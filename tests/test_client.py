@@ -227,3 +227,24 @@ def test_close_logs_out_and_ends_the_receive_loop(logged_in, pool):
         server.recv()
     loop.result(timeout=5)
     client.close()  # closing twice is harmless
+
+
+# ------------------------------------------------------------------ certificate login
+
+
+def test_register_with_a_public_key_sends_it(pair, pool, rsa_key):
+    client, server = pair
+    done = pool.submit(client.register, "adam", "Passw0rd!", rsa_key.publickey())
+    assert server.recv()["pub_pem"].startswith("-----BEGIN PUBLIC KEY-----")
+    server.send({"type": "AUTH_OK"})
+    done.result(timeout=5)
+
+
+@pytest.mark.parametrize("challenge", [None, "!!!", "c2hvcnQ="])  # missing, not base64, too short
+def test_invalid_challenge_is_an_error(pair, pool, rsa_key, challenge):
+    client, server = pair
+    done = pool.submit(client.login_with_certificate, "adam", rsa_key)
+    server.recv()
+    server.send({"type": "CERT_CHALLENGE", "challenge": challenge})
+    with pytest.raises(ProtocolError):
+        done.result(timeout=5)

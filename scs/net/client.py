@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import socket
 from collections.abc import Callable
 
 from Crypto.PublicKey.RSA import RsaKey
 
+from scs.auth.cert_auth import sign_challenge
+from scs.crypto.asymmetric import public_key_to_pem
 from scs.crypto.hashing import sha256_hex, verify_sha256
 from scs.errors import (
     AuthenticationError,
@@ -20,6 +24,9 @@ from scs.net.protocol import (
     AUTH_FAIL,
     AUTH_OK,
     BROADCAST,
+    CERT_CHALLENGE,
+    CERT_LOGIN,
+    CERT_LOGIN_START,
     CHAT,
     LOGIN,
     LOGOUT,
@@ -56,22 +63,37 @@ class ChatClient:
             sock.close()
             raise
 
-    def register(self, username: str, password: str) -> None:
-        """Register a new account. RegistrationError if the server refuses."""
-        self._authenticate(REGISTER, username, password, RegistrationError)
+    def register(self, username: str, password: str, public_key: RsaKey | None = None) -> None:
+        """Register a new account. Give public_key to allow login_with_certificate later.
+        RegistrationError if the server refuses."""
+        msg = {"type": REGISTER, "username": username, "password": password}
+        if public_key is not None:
+            msg["pub_pem"] = public_key_to_pem(public_key).decode("ascii")
+        self._ask(msg, AUTH_OK, RegistrationError)
 
     def login(self, username: str, password: str) -> str:
         """Log in with a password; returns the session token.
         AuthenticationError if the server refuses."""
-        token = self._authenticate(LOGIN, username, password, AuthenticationError).get("token")
-        if not isinstance(token, str):
-            raise ProtocolError("the server sent no session token")
-        self._token = token
-        return token
+        msg = {"type": LOGIN, "username": username, "password": password}
+        return self._keep_token(self._ask(msg, AUTH_OK, AuthenticationError))
 
     def login_with_certificate(self, username: str, private_key: RsaKey) -> str:
-        """Log in with RSA challenge-response; returns the session token."""
-        raise NotImplementedError
+        """Log in with RSA challenge-response; returns the session token.
+        The private key never leaves this client. AuthenticationError if the server refuses."""
+        msg = {"type": CERT_LOGIN_START, "username": username}
+        challenge_b64 = self._ask(msg, CERT_CHALLENGE, AuthenticationError).get("challenge")
+        try:
+            challenge = base64.b64decode(challenge_b64, validate=True)
+            signature = sign_challenge(private_key, challenge, username)
+        except (TypeError, ValueError, binascii.Error) as exc:
+            raise ProtocolError("the server sent an invalid challenge") from exc
+        msg = {
+            "type": CERT_LOGIN,
+            "username": username,
+            "challenge": challenge_b64,
+            "signature": base64.b64encode(signature).decode("ascii"),
+        }
+        return self._keep_token(self._ask(msg, AUTH_OK, AuthenticationError))
 
     def send_chat(self, text: str, to: str | None = None) -> None:
         """Send a message to one user, or broadcast when to is None."""
@@ -126,15 +148,23 @@ class ChatClient:
     def _send_request(self, kind: str, **fields: str | None) -> None:
         self._connected().send({"type": kind, "token": self._token, **fields})
 
-    def _authenticate(self, kind: str, username: str, password: str, error: type[SCSError]) -> dict:
+    def _ask(self, msg: dict, expected_type: str, error: type[SCSError]) -> dict:
+        """Send msg and return the answer. error(reason) if the server says AUTH_FAIL."""
         channel = self._connected()
-        channel.send({"type": kind, "username": username, "password": password})
+        channel.send(msg)
         reply = channel.recv()
         if reply.get("type") == AUTH_FAIL:
             raise error(str(reply.get("reason")))
-        if reply.get("type") != AUTH_OK:
-            raise ProtocolError(f"unexpected answer to {kind}")
+        if reply.get("type") != expected_type:
+            raise ProtocolError(f"unexpected answer to {msg['type']}")
         return reply
+
+    def _keep_token(self, reply: dict) -> str:
+        token = reply.get("token")
+        if not isinstance(token, str):
+            raise ProtocolError("the server sent no session token")
+        self._token = token
+        return token
 
 
 def _check_digest(msg: dict) -> None:

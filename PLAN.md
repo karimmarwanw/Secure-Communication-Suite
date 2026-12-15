@@ -498,7 +498,7 @@ class ChatServer:
 class ChatClient:
     def __init__(self, host: str, port: int, *, known_hosts: KnownHosts | None = None): ...
     def connect(self) -> None:              # runs client_handshake
-    def register(self, username: str, password: str) -> None:
+    def register(self, username: str, password: str, public_key: RsaKey | None = None) -> None:
     def login(self, username: str, password: str) -> str:            # returns token
     def login_with_certificate(self, username: str, private_key: RsaKey) -> str:
     def send_chat(self, text: str, to: str | None = None) -> None:   # None = broadcast
@@ -646,8 +646,8 @@ Client                                             Server
   |  LOGIN {username, password}                      |  UserStore.authenticate (PBKDF2)
   |  -- or REGISTER {username, password, pub_pem?}   |  UserStore.register
   |  -- or CERT_LOGIN_START {username}               |
-  |        CERT_CHALLENGE {challenge}  <-------------|  make_challenge
-  |        CERT_LOGIN {signature}      ------------->|  verify_challenge (RSA-PSS)
+  |        CERT_CHALLENGE {username, challenge}  <---|  ChallengeStore.issue
+  |        CERT_LOGIN {username, challenge, signature} -->|  verify_challenge (RSA-PSS)
   |  AUTH_OK {token}                                 |  SessionManager.issue
   |<-------------------------------------------------|
   |  CHAT {token, to, text, sha256(text)}            |  validate token, verify sha256,
