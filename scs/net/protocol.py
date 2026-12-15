@@ -34,7 +34,7 @@ from scs.keymgmt.exchange import (
 )
 from scs.keymgmt.keystore import KnownHosts
 from scs.net.framing import recv_frame, send_frame
-from scs.net.secure_channel import SecureChannel
+from scs.net.secure_channel import REKEY, SecureChannel  # noqa: F401 (REKEY is a message type too)
 
 VERSION = "SCS1"
 NONCE_BYTES = 32
@@ -55,7 +55,6 @@ AUTH_FAIL = "AUTH_FAIL"
 CHAT = "CHAT"
 BROADCAST = "BROADCAST"
 USERS = "USERS"
-REKEY = "REKEY"
 LOGOUT = "LOGOUT"
 ERROR = "ERROR"
 

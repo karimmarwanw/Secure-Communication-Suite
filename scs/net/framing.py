@@ -37,6 +37,15 @@ def recv_frame(sock: socket.socket) -> dict:
     return obj
 
 
+def disconnect(sock: socket.socket) -> None:
+    """End the connection. This also wakes up a thread that is waiting on sock, which
+    sock.close() alone does not do."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass  # already disconnected
+
+
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
     """Read exactly n bytes; TCP may deliver them in several pieces."""
     buf = bytearray()
