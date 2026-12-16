@@ -32,7 +32,7 @@ The public-key module, `scs/crypto/asymmetric.py`, is what lets two computers th
 
 **Naming keys.** A public key is too long for a person to compare, so `fingerprint` reduces it to the first 16 bytes of the SHA-256 hash of its DER encoding, written as colon-separated hexadecimal. The client stores and compares these fingerprints, and the command-line interface shows them to the user. `public_key_to_pem` and `public_key_from_pem` convert keys to text for files and messages; when reading a key, the module refuses broken input, a private key where a public one is expected, and any key shorter than 2048 bits, so a weak key cannot be smuggled in.
 
-Two details matter for security. pycryptodome uses SHA-1 inside OAEP unless told otherwise, so SHA-256 is always passed explicitly. And when decryption fails, the error is the same whatever the cause, so it cannot serve as the padding oracle of Bleichenbacher's attack [11] (shortened from `scs/crypto/asymmetric.py`):
+Two details matter for security. pycryptodome uses SHA-1 inside OAEP unless told otherwise, so SHA-256 is always passed explicitly. And when decryption fails, the error is the same whatever the cause, so it cannot serve as the padding oracle of Bleichenbacher's attack [14] (shortened from `scs/crypto/asymmetric.py`):
 
 ```
 def rsa_encrypt(public_key, data):

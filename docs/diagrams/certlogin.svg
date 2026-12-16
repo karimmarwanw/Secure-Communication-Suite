@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 615" width="900" height="615" font-family="Arial, Helvetica, sans-serif">
+  <!-- Certificate (challenge-response) login, scs/auth/cert_auth.py and handlers.py. Edit the text here, then run:
+       python scripts/build_report.py diagrams -->
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#263238"/>
+    </marker>
+  </defs>
+  <rect width="900" height="615" fill="#ffffff"/>
+
+  <g font-size="18" font-weight="bold" text-anchor="middle" fill="#263238">
+    <rect x="80" y="14" width="140" height="40" rx="8" fill="#eceff1" stroke="#90a4ae"/><text x="150" y="40">Client</text>
+    <rect x="680" y="14" width="140" height="40" rx="8" fill="#eceff1" stroke="#90a4ae"/><text x="750" y="40">Server</text>
+  </g>
+  <line x1="150" y1="54" x2="150" y2="600" stroke="#90a4ae" stroke-dasharray="5 6" stroke-width="2"/>
+  <line x1="750" y1="54" x2="750" y2="600" stroke="#90a4ae" stroke-dasharray="5 6" stroke-width="2"/>
+
+  <rect x="40" y="64" width="820" height="26" rx="8" fill="#fce4ec"/>
+  <text x="450" y="82" font-size="13" fill="#880e4f" text-anchor="middle" font-style="italic">all inside the encrypted channel set up by the handshake (AES-256-GCM, one key per direction)</text>
+
+  <g stroke="#263238" stroke-width="2.4" marker-end="url(#a)">
+    <line x1="152" y1="130" x2="746" y2="130"/>
+    <line x1="748" y1="270" x2="154" y2="270"/>
+    <line x1="152" y1="420" x2="746" y2="420"/>
+    <line x1="748" y1="570" x2="154" y2="570"/>
+  </g>
+  <g font-size="15" text-anchor="middle" fill="#263238">
+    <text x="450" y="122" font-weight="bold">1. CERT_LOGIN_START</text>
+    <text x="450" y="152" font-size="13.5">username</text>
+    <text x="450" y="262" font-weight="bold">3. CERT_CHALLENGE</text>
+    <text x="450" y="292" font-size="13.5">32 random bytes (unknown user: random bytes that are never stored)</text>
+    <text x="450" y="412" font-weight="bold">5. CERT_LOGIN</text>
+    <text x="450" y="442" font-size="13.5">username, challenge, RSA-PSS signature</text>
+    <text x="450" y="562" font-weight="bold">7. AUTH_OK with a session token, or AUTH_FAIL</text>
+    <text x="450" y="592" font-size="13.5">the same AUTH_FAIL for every cause</text>
+  </g>
+
+  <g font-size="13.5" fill="#263238">
+    <rect x="560" y="172" width="320" height="56" rx="8" fill="#fff8e1" stroke="#f9a825" stroke-width="1.6"/>
+    <text x="574" y="194" font-weight="bold">2. Issue a challenge</text>
+    <text x="574" y="215">kept once per user, for at most 60 s</text>
+
+    <rect x="20" y="316" width="380" height="68" rx="8" fill="#fff8e1" stroke="#f9a825" stroke-width="1.6"/>
+    <text x="34" y="338" font-weight="bold">4. Open the private key with its password</text>
+    <text x="34" y="359">sign "SCS-LOGIN|" + username + "|" + challenge</text>
+    <text x="34" y="377" font-size="12.5" fill="#5f6b73">the private key never leaves the client</text>
+
+    <rect x="480" y="466" width="400" height="68" rx="8" fill="#e0f2f1" stroke="#00838f" stroke-width="1.6"/>
+    <text x="494" y="488" font-weight="bold">6. Use up the challenge, right or wrong</text>
+    <text x="494" y="509">verify the signature with the public key</text>
+    <text x="494" y="527">saved for this user at registration</text>
+  </g>
+</svg>

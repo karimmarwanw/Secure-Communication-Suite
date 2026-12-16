@@ -1,0 +1,33 @@
+# Coverage of the scs package: python -m pytest --cov=scs --cov-report=term-missing
+# commit b1b234b (main, 16 Dec 2026), Python 3.11.18; 577 tests passed
+
+Name                          Stmts   Miss  Cover   Missing
+-----------------------------------------------------------
+scs/__init__.py                   1      0   100%
+scs/__main__.py                 484     57    88%   178-180, 283-285, 383-385, 387, 391-392, 399-403, 413-414, 429, 459, 467-469, 474-476, 537-538, 559-560, 564, 568-570, 575-580, 594-597, 621-624, 637-639, 661-663, 680, 711
+scs/auth/__init__.py              0      0   100%
+scs/auth/cert_auth.py            66      0   100%
+scs/auth/handlers.py            106      5    95%   128-129, 166, 178-179
+scs/auth/passwords.py            54      3    94%   34, 50, 76
+scs/auth/sessions.py             66      0   100%
+scs/auth/userstore.py           130     17    87%   79-81, 103, 137-139, 175, 189-194, 203, 206-207
+scs/config.py                    15      0   100%
+scs/crypto/__init__.py            0      0   100%
+scs/crypto/asymmetric.py         57      2    96%   108-109
+scs/crypto/hashing.py            29      0   100%
+scs/crypto/symmetric.py          89      1    99%   98
+scs/crypto/worker.py             34      0   100%
+scs/errors.py                     6      0   100%
+scs/keymgmt/__init__.py           0      0   100%
+scs/keymgmt/certificates.py      53      0   100%
+scs/keymgmt/exchange.py          20      0   100%
+scs/keymgmt/keystore.py         112      0   100%
+scs/net/__init__.py               0      0   100%
+scs/net/chatlog.py               32      0   100%
+scs/net/client.py               105      1    99%   173
+scs/net/framing.py               37      0   100%
+scs/net/protocol.py              91      0   100%
+scs/net/secure_channel.py        74      1    99%   124
+scs/net/server.py               195      2    99%   259, 264
+-----------------------------------------------------------
+TOTAL                          1856     89    95%
