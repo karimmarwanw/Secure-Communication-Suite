@@ -5,6 +5,9 @@ hybrid_encrypt / hybrid_decrypt are written by Mohammed (task M6).
 
 from __future__ import annotations
 
+import base64
+import binascii
+
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.Hash import SHA256
 from Crypto.PublicKey import RSA
@@ -12,6 +15,7 @@ from Crypto.PublicKey.RSA import RsaKey
 from Crypto.Signature import pss
 
 from scs.crypto.hashing import sha256
+from scs.crypto.symmetric import EncryptedBlob, decrypt, encrypt, generate_key
 from scs.errors import IntegrityError, KeyStoreError
 
 MIN_RSA_BITS = 2048
@@ -84,9 +88,24 @@ def fingerprint(public_key: RsaKey) -> str:
 def hybrid_encrypt(public_key: RsaKey, plaintext: bytes) -> dict[str, str]:
     """Encrypt arbitrary-length data: new AES key, AES-GCM the data, RSA-OAEP the key.
     Returns {"wrapped_key","nonce","ciphertext","tag"} base64."""
-    raise NotImplementedError
+    aes_key = generate_key()
+    blob = encrypt(aes_key, plaintext)
+    return {
+        "wrapped_key": base64.b64encode(rsa_encrypt(public_key, aes_key)).decode("ascii"),
+        "nonce": base64.b64encode(blob.nonce).decode("ascii"),
+        "ciphertext": base64.b64encode(blob.ciphertext).decode("ascii"),
+        "tag": base64.b64encode(blob.tag).decode("ascii"),
+    }
 
 
 def hybrid_decrypt(private_key: RsaKey, envelope: dict[str, str]) -> bytes:
     """Reverse of hybrid_encrypt. Raises IntegrityError on tampering or wrong key."""
-    raise NotImplementedError
+    try:
+        wrapped_key, nonce, ciphertext, tag = (
+            base64.b64decode(envelope[field], validate=True)
+            for field in ("wrapped_key", "nonce", "ciphertext", "tag")
+        )
+    except (KeyError, TypeError, binascii.Error, ValueError) as exc:
+        raise IntegrityError("hybrid envelope is malformed") from exc
+    aes_key = rsa_decrypt(private_key, wrapped_key)
+    return decrypt(aes_key, EncryptedBlob(nonce=nonce, ciphertext=ciphertext, tag=tag))

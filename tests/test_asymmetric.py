@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import pytest
 from Crypto.Cipher import PKCS1_OAEP
 from Crypto.Hash import SHA256
@@ -12,6 +14,8 @@ from Crypto.Signature import pss
 from scs.crypto.asymmetric import (
     fingerprint,
     generate_rsa_keypair,
+    hybrid_decrypt,
+    hybrid_encrypt,
     public_key_from_pem,
     public_key_to_pem,
     rsa_decrypt,
@@ -208,3 +212,15 @@ def test_fingerprint_same_for_private_and_public(rsa_key: RsaKey) -> None:
 
 def test_fingerprint_differs_between_keys(rsa_key: RsaKey, other_rsa_key: RsaKey) -> None:
     assert fingerprint(rsa_key.publickey()) != fingerprint(other_rsa_key.publickey())
+
+
+def test_hybrid_roundtrip_large(rsa_key: RsaKey) -> None:
+    data = os.urandom(10 * 1024)
+    envelope = hybrid_encrypt(rsa_key.publickey(), data)
+    assert hybrid_decrypt(rsa_key, envelope) == data
+
+
+def test_hybrid_wrong_key(rsa_key: RsaKey, other_rsa_key: RsaKey) -> None:
+    envelope = hybrid_encrypt(rsa_key.publickey(), b"secret")
+    with pytest.raises(IntegrityError):
+        hybrid_decrypt(other_rsa_key, envelope)
