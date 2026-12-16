@@ -1,0 +1,6 @@
+# ruff check . && black --check .   (the same checks as CI)
+# commit b1b234b (main, 16 Dec 2026)
+
+All checks passed!
+All done! ✨ 🍰 ✨
+55 files would be left unchanged.
