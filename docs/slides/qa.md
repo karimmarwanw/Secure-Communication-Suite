@@ -1,7 +1,7 @@
 # Likely questions and answers
 
 Karim collects. Add the questions you expect about your module, with a short answer.
-The 15 below are the most likely ones for the whole project; the name after each question is who answers it first. 30% of the presentation mark is for answering questions, so everyone should read all of them.
+The 21 below are the most likely ones for the whole project; the name after each question is who answers it first. 30% of the presentation mark is for answering questions, so everyone should read all of them.
 
 ## The whole project
 
@@ -36,24 +36,42 @@ Textbook RSA is deterministic and malleable. OAEP adds random padding, so the sa
 **9. How are keys distributed and stored safely?**
 The session key travels encrypted with the server's RSA key (OAEP), and both sides derive two channel keys from it with HKDF. Private keys are stored as PKCS#8 files encrypted with the owner's password (scrypt + AES-256-CBC). Clients pin the server's fingerprint, and key rotation archives the old key.
 
+**10. The server sends its public key in plain text. Isn't that dangerous?**
+No. A public key is meant to be public: it can only encrypt and check signatures. Decrypting and signing need the private key, which never leaves the server. The real danger is a *fake* key from a man in the middle, and that is what the fingerprint check and the server's signature stop. The client also refuses any key under 2048 bits.
+
+**11. What is a fingerprint, and what happens on the very first connection?**
+A fingerprint is a short "ID card" of a key: the first 16 bytes of the SHA-256 of the public key, shown as hex. On the first connection the client shows it and asks "Trust this server?", then remembers it, like SSH does (trust on first use). On every later connection the key must match, or the client stops before sending anything. Weak point: if an attacker is already there on the first connection, the user could trust the wrong key. The fix is to check the fingerprint with the admin first.
+
+**12. An attacker copies the real server's public key. Can they pretend to be the server?**
+No. In KEY_ACK the server must sign a hash of the whole handshake with its private key, and the copy has no private key. It also cannot open the session key, because that is encrypted with the real public key. Our attack test does exactly this with a fake server: the client refuses it and does not remember it.
+
+**13. What happens if someone steals the server's key file?**
+The file is encrypted with the server's password using scrypt. Each password guess takes about 0.2 seconds and 128 MiB of memory, so guessing is very slow. If they also get the password, they could pretend to be the server and decrypt recorded traffic, because there is no forward secrecy. Then the admin rotates the key at once. Forward secrecy (ECDHE) is in our future work.
+
+**14. How do you rotate the server key without breaking users?**
+`python -m scs rotate --name server` checks the password, makes a new key and moves the old one to an `archive` folder, so nothing is lost. Clients then see a big "KEY HAS CHANGED" warning. A user who knows about the rotation answers yes, and the new fingerprint is saved only after the server proves it owns the new key.
+
+**15. Why RSA-2048, and not ECC or a bigger key?**
+RSA is the public-key system of the course, and it does both jobs we need: encryption (OAEP) and signatures (PSS). 2048 bits gives about 112-bit security, which NIST accepts until 2030; 3072 bits would be slower for little gain in a student project, and `keygen --bits` already allows 3072 or 4096. ECC (X25519) would give smaller keys and forward secrecy, so it is our first idea for future work.
+
 ## Authentication (Karim)
 
-**10. How are passwords stored, and why so slowly?**
+**16. How are passwords stored, and why so slowly?**
 Only as PBKDF2-HMAC-SHA256 with a random 16-byte salt and 600,000 iterations. The salt means equal passwords give different hashes and pre-computed tables are useless; the iterations make each guess expensive for someone who steals the database. After 5 failures the account is locked for 5 minutes.
 
-**11. How does certificate login work?**
+**17. How does certificate login work?**
 The server sends a random 32-byte challenge that can be used once and expires in 60 seconds. The client signs "SCS-LOGIN|username|challenge" with its private key, and the server checks the signature with the public key saved at registration. The private key never leaves the client.
 
 ## Networking (Adam)
 
-**12. Walk me through the handshake.**
+**18. Walk me through the handshake.**
 HELLO: the server sends its public key and a random nonce. The client checks the fingerprint against its known hosts. KEY_EXCHANGE: the client sends a random session key wrapped with RSA-OAEP and its own nonce. KEY_ACK: the server signs a SHA-256 hash of both messages with RSA-PSS. Both sides derive two AES keys with HKDF. Only then is the password sent, inside the encrypted channel.
 
-**13. How do you stop replay and man-in-the-middle attacks?**
+**19. How do you stop replay and man-in-the-middle attacks?**
 Replay: every message has a sequence number inside the authenticated data, and only exactly the next number is accepted. Man in the middle: the server signs the whole handshake, so swapping the key or a nonce breaks the signature, and a server key that changed from the pinned fingerprint stops the connection before anything is sent.
 
-**14. Why two keys, one per direction?**
+**20. Why two keys, one per direction?**
 So a message the server sent cannot be bounced back to the server as if the client had sent it (reflection). The direction is also in the authenticated data, so even one shared key would fail.
 
-**15. How does rekeying work?**
+**21. How does rekeying work?**
 Like TLS 1.3 KeyUpdate: the sender sends REKEY as the last message under the old key, then both sides compute the next key with HKDF from the old one. It happens on `/rekey` and automatically every 1000 messages, and old keys cannot be computed from new ones.
