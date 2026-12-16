@@ -10,4 +10,350 @@
 8. test_expired_token_rejected (Karim)
 9. test_password_not_in_traffic (Youssef)
 10. test_chatlog_tamper_detected (Mohammed)
+
+Everything runs over real TCP: the real ChatServer, the real ChatClient, and in between a
+`Wire` that the attacker controls. It reads every byte and can send the client to another
+machine, like a spoofed DNS answer or a hijacked Wi-Fi router.
 """
+
+import base64
+import binascii
+import json
+import socket
+import struct
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from Crypto.Random import get_random_bytes
+
+from scs.auth.sessions import SessionManager
+from scs.auth.userstore import UserStore
+from scs.crypto.asymmetric import fingerprint, sign
+from scs.crypto.hashing import sha256
+from scs.errors import AuthenticationError, IntegrityError, ProtocolError
+from scs.keymgmt.exchange import unwrap_session_key
+from scs.keymgmt.keystore import KeyStore, KnownHosts
+from scs.net.client import ChatClient
+from scs.net.framing import recv_frame, send_frame
+from scs.net.protocol import NONCE_BYTES, VERSION
+from scs.net.server import ChatServer
+
+SERVER_PASSWORD = "server-password-1"  # the KeyStore password, as in conftest.running_server
+PASSWORD = "Kalb-El-Asad-2026"
+WRONG_PASSWORD = "Wrong-Guess-9999"
+
+
+# ------------------------------------------------------------------ the attacker's tools
+
+
+class Wire:
+    """The network between the client and the server, in the attacker's hands.
+
+    Each connection to the wire is passed on to `target`, and every byte is recorded in
+    `taps` (one entry per connection). The attacker can change `target` at any time."""
+
+    def __init__(self, target):
+        self.target = target
+        self.taps = []
+        self._sockets = []
+        self._pumps = []
+        self._stopping = threading.Event()
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self._listener.settimeout(0.2)  # so close() is noticed, also on Linux
+        self.host, self.port = self._listener.getsockname()[:2]
+        self._accepter = threading.Thread(target=self._accept, daemon=True)
+        self._accepter.start()
+
+    def wait(self):
+        """Wait until every connection so far has ended, so the record is complete."""
+        for pump in list(self._pumps):
+            pump.join(timeout=5)
+            assert not pump.is_alive(), "a connection through the wire did not end"
+
+    def close(self):
+        self._stopping.set()
+        self._accepter.join(timeout=5)
+        self._listener.close()
+        for s in self._sockets:
+            s.close()
+
+    def _accept(self):
+        while not self._stopping.is_set():
+            try:
+                client, _ = self._listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            server = socket.create_connection(self.target, timeout=5)
+            server.settimeout(None)
+            tap = {"to_server": bytearray(), "to_client": bytearray()}
+            self.taps.append(tap)
+            self._sockets += [client, server]
+            for src, dst, record in (
+                (client, server, tap["to_server"]),
+                (server, client, tap["to_client"]),
+            ):
+                pump = threading.Thread(target=_pump, args=(src, dst, record), daemon=True)
+                self._pumps.append(pump)
+                pump.start()
+
+
+def _pump(src, dst, record):
+    """Copy bytes from src to dst and keep a copy. When one side closes, close both."""
+    try:
+        while data := src.recv(65536):
+            record.extend(data)
+            dst.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s in (src, dst):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def _fake_server(listener, real_public_pem, signing_key):
+    """A fake server that shows the REAL server's public key (anyone can copy it) but
+    holds only `signing_key`. Returns what it managed to do."""
+    sock, _ = listener.accept()
+    with sock:
+        sock.settimeout(5)
+        hello = {
+            "type": "HELLO",
+            "version": VERSION,
+            "server_pub_pem": real_public_pem,
+            "server_nonce": _b64(get_random_bytes(NONCE_BYTES)),
+        }
+        send_frame(sock, hello)
+        key_exchange = recv_frame(sock)
+        try:
+            unwrap_session_key(signing_key, base64.b64decode(key_exchange["wrapped_key"]))
+            opened_session_key = True
+        except IntegrityError:
+            opened_session_key = False
+        # The best it can do: sign exactly the right bytes, but with the key it has.
+        signature = sign(signing_key, _transcript(hello, key_exchange))
+        send_frame(sock, {"type": "KEY_ACK", "signature": _b64(signature)})
+        try:
+            after_key_ack = sock.recv(65536)  # b"" once the client hangs up
+        except ConnectionResetError:
+            after_key_ack = b""
+    return {"opened_session_key": opened_session_key, "after_key_ack": after_key_ack}
+
+
+def _transcript(hello, key_exchange):
+    """The bytes a real server signs in KEY_ACK (same rule as protocol._transcript_hash)."""
+    return sha256(
+        b"".join(
+            json.dumps(msg, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            for msg in (hello, key_exchange)
+        )
+    )
+
+
+def _fetch_public_key(server):
+    """Anyone can connect to the real server and copy its public key from HELLO."""
+    with socket.create_connection((server.host, server.port), timeout=5) as sock:
+        return recv_frame(sock)["server_pub_pem"]
+
+
+def _what_a_spy_can_read(tap):
+    """Everything an eavesdropper can get from the bytes without a key: the raw stream, every
+    text field of every frame, and every field that is base64 decoded back to bytes."""
+    readable = [bytes(tap["to_server"]), bytes(tap["to_client"])]
+    for stream in readable[:2]:
+        for frame in _frames(stream):
+            for value in _text_values(frame):
+                readable.append(value.encode("utf-8"))
+                try:
+                    readable.append(base64.b64decode(value, validate=True))
+                except (binascii.Error, ValueError):
+                    pass
+    return readable
+
+
+def _frames(stream):
+    """Split a recorded byte stream into its frames (4-byte length + JSON)."""
+    frames, i = [], 0
+    while i < len(stream):
+        (length,) = struct.unpack(">I", stream[i : i + 4])
+        frames.append(json.loads(stream[i + 4 : i + 4 + length]))
+        i += 4 + length
+    return frames
+
+
+def _text_values(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            yield from _text_values(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _text_values(value)
+
+
+def _b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+# ------------------------------------------------------------------ fixtures
+
+
+@pytest.fixture
+def known_hosts(tmp_path):
+    """The client's address book of server fingerprints (never data/known_hosts.json)."""
+    return KnownHosts(str(tmp_path / "known_hosts.json"))
+
+
+@pytest.fixture
+def wire(running_server):
+    """client <-> wire <-> running_server, until the attacker changes wire.target."""
+    w = Wire((running_server.host, running_server.port))
+    yield w
+    w.close()
+
+
+@pytest.fixture
+def start_server(tmp_path):
+    """Starts more real ChatServers (with their own keys) and stops them after the test."""
+    started = []
+
+    def start(keystore):
+        users = UserStore(str(tmp_path / f"users-{len(started)}.json"), iterations=1000)
+        server = ChatServer("127.0.0.1", 0, keystore, users, SessionManager(), SERVER_PASSWORD)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        started.append((server, thread))
+        return server
+
+    yield start
+    for server, thread in started:
+        server.shutdown()
+        thread.join(timeout=5)
+
+
+@pytest.fixture
+def pool():
+    with ThreadPoolExecutor() as executor:
+        yield executor
+
+
+def _visit(wire, known_hosts):
+    """One normal visit: connect, finish the handshake, leave."""
+    client = ChatClient(wire.host, wire.port, known_hosts=known_hosts)
+    client.connect()
+    client.close()
+
+
+# ------------------------------------------------------------------ 6. server key change
+
+
+@pytest.mark.parametrize("who_answers", ["impostor", "rotated"])
+def test_server_key_change_detected(
+    who_answers, wire, known_hosts, start_server, tmp_path, rsa_key, other_rsa_key
+):
+    """The client met the real server once. Later a server with another key answers at the
+    same address: an impostor, or the real server after a key rotation. Either way the
+    client must stop and warn, before it sends anything."""
+    _visit(wire, known_hosts)
+    assert known_hosts.check(wire.host, wire.port, fingerprint(rsa_key)) == "match"
+
+    keystore = KeyStore(str(tmp_path / f"{who_answers}_keys"))
+    if who_answers == "impostor":
+        keystore.save_keypair("server", other_rsa_key, SERVER_PASSWORD)
+    else:  # the admin rotates the real server's key and restarts it
+        keystore.save_keypair("server", rsa_key, SERVER_PASSWORD)
+        keystore.rotate_keypair("server", SERVER_PASSWORD)
+    new_server = start_server(keystore)
+    new_fp = fingerprint(keystore.load_public_key("server"))
+    assert new_fp != fingerprint(rsa_key)
+    wire.target = (new_server.host, new_server.port)
+
+    client = ChatClient(wire.host, wire.port, known_hosts=known_hosts)
+    with pytest.raises(ProtocolError, match="HAS CHANGED") as warning:
+        client.connect()
+
+    assert new_fp in str(warning.value)  # the user can compare it with the admin's
+    wire.wait()
+    assert wire.taps[-1]["to_server"] == b""  # not even the session key was sent
+    assert known_hosts.check(wire.host, wire.port, fingerprint(rsa_key)) == "match"
+
+
+# ------------------------------------------------------------------ 7. MITM key swap
+
+
+@pytest.mark.parametrize("first_visit", [True, False], ids=["first-visit", "known-server"])
+def test_mitm_key_swap_detected(
+    first_visit, running_server, wire, known_hosts, pool, rsa_key, other_rsa_key
+):
+    """A fake server copies the real public key, so the fingerprint looks right, but it
+    has to sign KEY_ACK with its own key. The client must refuse it, whether it has seen
+    the real server before or not, and must not remember the fake one."""
+    real_pem = _fetch_public_key(running_server)
+    if not first_visit:
+        _visit(wire, known_hosts)
+
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(5)
+    with listener:
+        fake = pool.submit(_fake_server, listener, real_pem, other_rsa_key)
+        wire.target = listener.getsockname()[:2]
+
+        client = ChatClient(wire.host, wire.port, known_hosts=known_hosts)
+        with pytest.raises(IntegrityError, match="could not prove"):
+            client.connect()
+        report = fake.result(timeout=5)
+
+    assert report["opened_session_key"] is False  # locked with the real key: useless to it
+    assert report["after_key_ack"] == b""  # the client hung up: no login, no password
+    expected = "new" if first_visit else "match"
+    assert known_hosts.check(wire.host, wire.port, fingerprint(rsa_key)) == expected
+
+
+def test_only_the_real_private_key_passes_key_ack(running_server, wire, known_hosts, pool, rsa_key):
+    """Control for test 7: the same fake server holding the real private key (a stolen
+    key file) is accepted. So the private key is the only thing that makes a server real,
+    which is why the KeyStore keeps it locked with a password."""
+    real_pem = _fetch_public_key(running_server)
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(5)
+    with listener:
+        fake = pool.submit(_fake_server, listener, real_pem, rsa_key)
+        wire.target = listener.getsockname()[:2]
+
+        client = ChatClient(wire.host, wire.port, known_hosts=known_hosts)
+        client.connect()
+        client.close()
+        report = fake.result(timeout=5)
+
+    assert report["opened_session_key"] is True
+
+
+# ------------------------------------------------------------------ 9. password on the wire
+
+
+def test_password_not_in_traffic(wire, known_hosts):
+    """A spy records everything between client and server while a user registers, types a
+    wrong password, then logs in. Neither password nor the session token may show up,
+    not even after decoding every base64 field."""
+    client = ChatClient(wire.host, wire.port, known_hosts=known_hosts)
+    client.connect()
+    client.register("sara", PASSWORD)
+    with pytest.raises(AuthenticationError):
+        client.login("sara", WRONG_PASSWORD)
+    token = client.login("sara", PASSWORD)
+    client.send_chat("salam")
+    client.close()
+    wire.wait()
+
+    readable = _what_a_spy_can_read(wire.taps[0])
+    # The spy's view is real: the plaintext HELLO (with the public key) is readable.
+    assert any(b"BEGIN PUBLIC KEY" in part for part in readable)
+    for secret in (PASSWORD, WRONG_PASSWORD, token):
+        for form in (secret.encode("utf-8"), secret.encode("utf-8").hex().encode("ascii")):
+            assert not any(form in part for part in readable), f"{secret!r} is on the wire"
