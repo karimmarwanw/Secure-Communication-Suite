@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 570" width="900" height="570" font-family="Arial, Helvetica, sans-serif">
+  <!-- Architecture of the Secure Communication Suite. Edit the text here, then run:
+       python scripts/build_report.py diagrams   (re-renders the PNG next to this file) -->
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0L10 5L0 10z" fill="#5f6b73"/>
+    </marker>
+  </defs>
+  <rect width="900" height="570" fill="#ffffff"/>
+
+  <!-- left: the stack, bottom to top -->
+  <g font-size="16" text-anchor="middle">
+    <rect x="20" y="20" width="560" height="62" rx="8" fill="#e8eaf6" stroke="#3949ab" stroke-width="2"/>
+    <text x="300" y="47" font-weight="bold" fill="#1a237e">Command-line interface (scs/__main__.py)</text>
+    <text x="300" y="68" font-size="13" fill="#283593">/register /login /certlogin /msg /users /rekey /history, --verbose, --tamper</text>
+
+    <rect x="20" y="102" width="272" height="68" rx="8" fill="#fce4ec" stroke="#c2185b" stroke-width="2"/>
+    <text x="156" y="131" font-weight="bold" fill="#880e4f">ChatClient (client.py)</text>
+    <text x="156" y="152" font-size="13" fill="#ad1457">connect, login, send, receive</text>
+    <rect x="308" y="102" width="272" height="68" rx="8" fill="#fce4ec" stroke="#c2185b" stroke-width="2"/>
+    <text x="444" y="131" font-weight="bold" fill="#880e4f">ChatServer (server.py)</text>
+    <text x="444" y="152" font-size="13" fill="#ad1457">thread per client, routing, limits</text>
+
+    <rect x="20" y="190" width="560" height="62" rx="8" fill="#c2185b"/>
+    <text x="300" y="217" font-weight="bold" fill="#ffffff">Handshake (protocol.py)</text>
+    <text x="300" y="238" font-size="13" fill="#ffffff">HELLO, KEY_EXCHANGE, KEY_ACK: fresh keys, server proves its identity</text>
+
+    <rect x="20" y="270" width="560" height="62" rx="8" fill="#c2185b"/>
+    <text x="300" y="297" font-weight="bold" fill="#ffffff">Secure channel + rekey (secure_channel.py)</text>
+    <text x="300" y="318" font-size="13" fill="#ffffff">AES-256-GCM per message, sequence number in AAD, one key per direction</text>
+
+    <rect x="20" y="350" width="560" height="62" rx="8" fill="#c2185b"/>
+    <text x="300" y="377" font-weight="bold" fill="#ffffff">Framing (framing.py)</text>
+    <text x="300" y="398" font-size="13" fill="#ffffff">4-byte big-endian length + UTF-8 JSON, at most 1 MiB</text>
+
+    <rect x="20" y="430" width="560" height="62" rx="8" fill="#eceff1" stroke="#90a4ae" stroke-width="2"/>
+    <text x="300" y="457" font-weight="bold" fill="#263238">TCP socket (Python standard library)</text>
+    <text x="300" y="478" font-size="13" fill="#455a64">after the handshake it only carries ciphertext</text>
+  </g>
+
+  <!-- right: the modules the stack calls -->
+  <g font-size="15" text-anchor="middle">
+    <rect x="640" y="20" width="240" height="62" rx="8" fill="#e0f2f1" stroke="#00838f" stroke-width="2"/>
+    <text x="760" y="46" font-weight="bold" fill="#004d40">Encrypted chat log</text>
+    <text x="760" y="67" font-size="12.5" fill="#00695c">PBKDF2 key + AES-GCM lines</text>
+
+    <rect x="640" y="102" width="240" height="68" rx="8" fill="#e8eaf6" stroke="#3949ab" stroke-width="2"/>
+    <text x="760" y="128" font-weight="bold" fill="#1a237e">Authentication</text>
+    <text x="760" y="147" font-size="12.5" fill="#283593">AuthHandlers, UserStore (PBKDF2),</text>
+    <text x="760" y="163" font-size="12.5" fill="#283593">SessionManager, cert_auth</text>
+
+    <rect x="640" y="190" width="240" height="62" rx="8" fill="#fbe9e7" stroke="#b35a1f" stroke-width="2"/>
+    <text x="760" y="213" font-weight="bold" fill="#6d2f0c">RSA + key management</text>
+    <text x="760" y="231" font-size="12.5" fill="#8d4314">RSA-OAEP, RSA-PSS, HKDF,</text>
+    <text x="760" y="246" font-size="12.5" fill="#8d4314">KeyStore, KnownHosts</text>
+
+    <rect x="640" y="270" width="240" height="62" rx="8" fill="#e0f2f1" stroke="#00838f" stroke-width="2"/>
+    <text x="760" y="296" font-weight="bold" fill="#004d40">Block cipher + hashing</text>
+    <text x="760" y="317" font-size="12.5" fill="#00695c">AES-256-GCM, SHA-256</text>
+  </g>
+
+  <g stroke="#5f6b73" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <line x1="580" y1="51" x2="636" y2="51"/>
+    <line x1="580" y1="136" x2="636" y2="136"/>
+    <line x1="580" y1="221" x2="636" y2="221"/>
+    <line x1="580" y1="301" x2="636" y2="301"/>
+  </g>
+  <text x="608" y="44" font-size="11" fill="#5f6b73" text-anchor="middle">calls</text>
+
+  <!-- legend -->
+  <g font-size="13" fill="#263238">
+    <rect x="20" y="520" width="16" height="16" rx="3" fill="#c2185b"/><text x="42" y="533">Adam (networking)</text>
+    <rect x="200" y="520" width="16" height="16" rx="3" fill="#00838f"/><text x="222" y="533">Mohammed (cipher, hashing, chat log)</text>
+    <rect x="470" y="520" width="16" height="16" rx="3" fill="#b35a1f"/><text x="492" y="533">Yousef (RSA, keys)</text>
+    <rect x="640" y="520" width="16" height="16" rx="3" fill="#3949ab"/><text x="662" y="533">Karim (authentication, CLI)</text>
+  </g>
+</svg>
