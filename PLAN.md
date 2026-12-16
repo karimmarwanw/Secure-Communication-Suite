@@ -884,6 +884,8 @@ Save the final run as `docs/test-results/pytest-output.txt` and `coverage.txt` f
 
 ## 10. Report outline
 
+> **Updated Dec 16:** the report now uses a shorter, normal outline (no question headings, no performance section, one appendix). The sections, owners and what to write are in `docs/report/sections/` and `docs/report/README.md`; they replace the table below.
+
 **Format:** Word (`Report.docx`) **and** PDF. Owner: Adam (merging, formatting, export). Each person writes their sections as Markdown first in `docs/report/sections/`. Every person writes roughly the same amount: about 5–6 pages each.
 
 The report is marked on four criteria, 25% each: **Literature survey**, **Research objectives**, **Research methodology**, **Analysis of results and conclusions**. The outline below covers all four and answers every phase question explicitly (use the question text as a sub-heading so the marker finds it).

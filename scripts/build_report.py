@@ -210,7 +210,7 @@ def add_contents(doc: Document) -> None:
     run.font.size, run.bold, run.font.color.rgb = Pt(18), True, BLUE
     add_field(
         doc.add_paragraph(),
-        'TOC \\o "1-3" \\h \\z \\u',
+        'TOC \\o "1-2" \\h \\z \\u',
         "Open in Word and update the fields to fill the table of contents.",
     )
     # Ask Word to update the fields (the table of contents) when the file is opened.

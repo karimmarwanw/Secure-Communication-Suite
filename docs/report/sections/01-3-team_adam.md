@@ -1,0 +1,3 @@
+## Team and Approach
+
+The team has four members, and each one owned their modules from design to tests: Mohammed Sameh the block cipher, hashing and the encrypted chat log; Yousef Waleed public-key cryptography and key management; Karim Marwan authentication and the command-line interface; and Adam Heshmat networking and integration. Before writing code, the team agreed on the functions every module offers, so each member could build and test their module independently. All changes were made on Git branches and merged through reviewed pull requests, and the tests ran automatically on every change (GitHub Actions).
