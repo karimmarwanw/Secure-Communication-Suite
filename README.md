@@ -121,9 +121,11 @@ present on a client's very first connection would be trusted.
 │   └── integration/            handshake, end-to-end chat, server and attack tests
 ├── scripts/
 │   ├── benchmark.py            performance numbers for the report
-│   └── build_report.py         builds docs/report/Report.docx from Markdown
+│   ├── build_report.py         builds docs/report/Report.docx from Markdown
+│   └── demo.sh                 opens the server and two clients for the live demo
 ├── docs/
 │   ├── design.md               Phase 1 design: requirements, architecture, threat model
+│   ├── demo/                   DEMO.md: the live demo script
 │   ├── meetings.md             meeting minutes
 │   ├── diagrams/               architecture, handshake, GCM and certificate-login figures
 │   ├── test-results/           saved pytest, coverage and lint output for the report
@@ -282,7 +284,13 @@ restart the client.
 
 ## Demo walkthrough
 
-This sequence shows every module. Run each step from the repository root.
+For a live presentation, use the full script in [docs/demo/DEMO.md](docs/demo/DEMO.md): the
+exact commands and inputs for each terminal, what to point out in the verbose output, and
+which requirement each step proves. On macOS, `scripts/demo.sh` opens the server, two
+clients and a tools shell side by side with a fresh data folder (`--tmux` for tmux instead
+of Terminal.app).
+
+The short version below shows every module. Run each step from the repository root.
 
 1. **Key management.** Create the server key and look at it: the private key file is
    encrypted.
@@ -428,6 +436,7 @@ the table of contents), then save it as `Report.pdf`.
 | File | Contents |
 |---|---|
 | [docs/design.md](docs/design.md) | Requirements, architecture, threat model, module design, protocol, design decisions |
+| [docs/demo/DEMO.md](docs/demo/DEMO.md) | Step-by-step live demo script, with the launcher `scripts/demo.sh` |
 | [PLAN.md](PLAN.md) | Shared interfaces, tasks and acceptance criteria, timeline, git workflow, testing strategy |
 | [docs/report/](docs/report/) | The final report (`Report.docx`, `Report.pdf`) and its Markdown sources |
 | [docs/slides/](docs/slides/) | The presentation and the Q&A sheet |
