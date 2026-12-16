@@ -23,3 +23,6 @@ htmlcov/
 .DS_Store
 .idea/
 .vscode/
+
+# Submission zip (built with git archive, see PLAN.md section 12)
+*.zip
