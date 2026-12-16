@@ -38,10 +38,12 @@ from scs.crypto.hashing import sha256, sha256_hex
 from scs.errors import AuthenticationError, IntegrityError, ProtocolError
 from scs.keymgmt.exchange import unwrap_session_key
 from scs.keymgmt.keystore import KeyStore, KnownHosts
+from scs.net.chatlog import EncryptedChatLog
 from scs.net.client import ChatClient
 from scs.net.framing import recv_frame, send_frame
 from scs.net.protocol import CHAT, NONCE_BYTES, USERS, VERSION
 from scs.net.server import ChatServer
+from tests.helpers import flip_byte
 
 SERVER_PASSWORD = "server-password-1"  # the KeyStore password, as in conftest.running_server
 PASSWORD = "Kalb-El-Asad-2026"
@@ -517,3 +519,130 @@ def test_expired_token_rejected(new_client, running_server, monkeypatch):
     # In order, so karim would see "after expiry" or the thief's message first if they
     # had been passed on.
     assert _next(karim)["text"] == "new login"
+
+
+# ------------------------------------------------------------------ helpers for 1, 2, 3
+
+
+class _Recorder:
+    """Takes the place of the client's socket: keeps the bytes instead of sending them."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def sendall(self, data):
+        self.data.extend(data)
+
+
+def _intercept(client, action):
+    """The attacker holds back the frames the client sends during action. Returns them."""
+    channel = client._connected()
+    real_sock, recorder = channel.sock, _Recorder()
+    channel.sock = recorder
+    try:
+        action()
+    finally:
+        channel.sock = real_sock
+    return _frames(bytes(recorder.data))
+
+
+def _inject(client, frame):
+    """The attacker puts a frame on the client's connection to the server."""
+    send_frame(client._connected().sock, frame)
+
+
+def _got_nothing(receiver, name, new_client):
+    """Someone else now sends receiver a message. Messages to one user go through one queue
+    in order, so if receiver gets this one first, nothing from the attack reached them."""
+    omar = new_client()
+    omar.register("omar", PASSWORD)
+    omar.login("omar", PASSWORD)
+    omar.send_chat("control", to=name)
+    msg = _next(receiver)
+    return (msg["from"], msg["text"]) == ("omar", "control")
+
+
+def _sara_and_karim(new_client):
+    """Two users, both logged in. sara sends, karim receives."""
+    sara, karim = new_client(), new_client()
+    for client, name in ((sara, "sara"), (karim, "karim")):
+        client.register(name, PASSWORD)
+        client.login(name, PASSWORD)
+    return sara, karim
+
+
+# ------------------------------------------------------------------ 1. tampered frame
+
+
+def test_tampered_frame_rejected(new_client):
+    """The attacker flips one bit of the ciphertext of sara's message on its way to the
+    server. The GCM tag no longer matches, so the server drops the connection and the
+    changed message reaches nobody."""
+    sara, karim = _sara_and_karim(new_client)
+    (frame,) = _intercept(sara, lambda: sara.send_chat("pay karim 100", to="karim"))
+    frame["ct"] = flip_byte(frame["ct"])
+    _inject(sara, frame)
+
+    with pytest.raises(ConnectionError):
+        _next(sara)  # the server hung up without an answer
+    assert _got_nothing(karim, "karim", new_client)
+
+
+# ------------------------------------------------------------------ 2. replayed frame
+
+
+def test_replayed_frame_rejected(new_client):
+    """The attacker records sara's message and sends it to the server a second time. The
+    copy is still a valid ciphertext, but its sequence number was already used, so the
+    server refuses it and karim gets the message only once."""
+    sara, karim = _sara_and_karim(new_client)
+    (frame,) = _intercept(sara, lambda: sara.send_chat("pay karim 100", to="karim"))
+    _inject(sara, frame)  # the real message goes through
+    msg = _next(karim)
+    assert (msg["from"], msg["text"]) == ("sara", "pay karim 100")
+
+    _inject(sara, frame)  # the replay
+    reply = _next(sara)
+    assert reply["type"] == "ERROR"
+    assert "bad seq" in reply["reason"]
+    assert _got_nothing(karim, "karim", new_client)
+
+
+# ------------------------------------------------------------------ 3. reordered frames
+
+
+def test_reordered_frames_rejected(new_client):
+    """The attacker holds back two of sara's messages and sends them in the wrong order.
+    The server expects the next sequence number, so it refuses the first frame that
+    arrives and neither message reaches karim."""
+    sara, karim = _sara_and_karim(new_client)
+
+    def send_two():
+        sara.send_chat("first", to="karim")
+        sara.send_chat("second", to="karim")
+
+    first, second = _intercept(sara, send_two)
+    _inject(sara, second)
+    _inject(sara, first)
+
+    reply = _next(sara)
+    assert reply["type"] == "ERROR"
+    assert "bad seq" in reply["reason"]
+    assert _got_nothing(karim, "karim", new_client)
+
+
+# ------------------------------------------------------------------ 10. chat log tamper
+
+
+def test_chatlog_tamper_detected(tmp_path):
+    """Someone with access to the disk flips one bit of a saved message in sara's chat log.
+    Reading the log must fail with IntegrityError instead of showing the changed text."""
+    path = tmp_path / "sara.log"
+    log = EncryptedChatLog(str(path), PASSWORD)
+    log.append({"from": "karim", "to": "sara", "text": "meet at 5"})
+    blob = json.loads(path.read_text())
+    blob["ciphertext"] = flip_byte(blob["ciphertext"])
+    path.write_text(json.dumps(blob) + "\n")
+
+    with pytest.raises(IntegrityError):
+        log.read_all()
