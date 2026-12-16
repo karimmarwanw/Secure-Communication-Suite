@@ -56,13 +56,13 @@ class _Client:
         self._waiting: queue.Queue[dict | None] = queue.Queue(MAX_WAITING_MESSAGES)
         threading.Thread(target=self._deliver_waiting, daemon=True).start()
 
-    def deliver(self, msg: dict) -> None:
-        """Send msg without waiting for this client."""
+    def deliver(self, msg: dict) -> bool:
+        """Queue msg without waiting for this client. False if too many are waiting."""
         try:
             self._waiting.put_nowait(msg)
         except queue.Full:
-            log.warning("%s is too slow, connection closed", self.username)
-            disconnect(self.channel.sock)
+            return False
+        return True
 
     def refuse(self, reason: str) -> None:
         """Send an ERROR. The reason may quote what the client sent, so it is cut short."""
@@ -223,7 +223,7 @@ class ChatServer:
         if to is not None and not receivers:
             client.refuse(f"{to} is not online")
         for receiver in receivers:
-            receiver.deliver(
+            delivered = receiver.deliver(
                 {
                     "type": BROADCAST,
                     "from": sender,
@@ -233,6 +233,13 @@ class ChatServer:
                     "ts": time.time(),
                 }
             )
+            if not delivered:
+                log.warning("%s is too slow, connection closed", receiver.username)
+                # Now, not later: on Windows, closing does not wake its receive thread.
+                # shortcut: on Windows that thread and its connection slot stay in use until
+                # the client closes; end idle connections with a read timeout if that matters.
+                self._set_offline(receiver)
+                disconnect(receiver.channel.sock)
 
     def _online_now(self) -> dict[str, _Client]:
         """Everyone online. Users whose login expired or was revoked are removed first."""
