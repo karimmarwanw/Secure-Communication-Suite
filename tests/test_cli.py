@@ -432,6 +432,38 @@ def test_cli_history_shows_messages(terminal, monkeypatch):
     assert "  [bob -> alice] second" in out
 
 
+def test_cli_history_after_password_and_certificate_logins(terminal, tmp_path, rsa_key):
+    """/login keys the log with the account password, /certlogin with the private-key
+    password: each gets its own file, so /history works after either one."""
+    KeyStore(str(tmp_path / "keys")).save_keypair("ivy", rsa_key, KEY_PASSWORD)
+    first = terminal()
+    first.sign_up("ivy")
+    first.type("by password")
+    first.shell.close()
+
+    second = terminal()
+    second.type("/certlogin ivy", KEY_PASSWORD)
+    second.wait_for("Logged in as ivy")
+    second.type("/history")
+    assert "No messages yet" in second.output()
+    second.type("by key")
+    second.type("/history")
+    out = second.output()
+    assert "[ivy -> everyone] by key" in out and "by password" not in out
+    assert "/history is off" not in out
+    second.shell.close()
+
+    third = terminal()
+    third.type("/login ivy", PASSWORD)
+    third.wait_for("Logged in as ivy")
+    third.type("/history")
+    out = third.output()
+    assert "[ivy -> everyone] by password" in out and "by key" not in out
+    assert "/history is off" not in out
+    assert (tmp_path / "logs" / "ivy.log").exists()
+    assert (tmp_path / "logs" / "ivy.cert.log").exists()
+
+
 # --------------------------------------------------------------------------- whole client command
 
 

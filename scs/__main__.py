@@ -365,6 +365,7 @@ class ChatShell:
         self.username: str | None = None
         self.connected = True
         self._log: EncryptedChatLog | None = None
+        self._log_name: str | None = None
         self._log_lock = threading.Lock()
         self._out_lock = threading.Lock()
         self._raw_out = out
@@ -473,7 +474,8 @@ class ChatShell:
         except AuthenticationError as exc:
             self.out(f"Login failed: {exc}")
             return
-        self._start_session(username, password)
+        # The log is keyed with the private-key password here, so it gets its own file.
+        self._start_session(username, password, log_name=f"{username}.cert.log")
 
     def _do_say(self, text: str) -> None:
         self._send(text, None)
@@ -535,15 +537,18 @@ class ChatShell:
         except KeyStoreError:
             return False  # not a valid key name
 
-    def _start_session(self, username: str, password: str) -> None:
+    def _start_session(self, username: str, password: str, *, log_name: str | None = None) -> None:
+        """Each login method keys its chat log with a different password (account password
+        for /login, private-key password for /certlogin), so each one uses its own file."""
         self.username = username
+        self._log_name = log_name or f"{username}.log"
         self.out(f"Logged in as {username}.")
         self._open_log(password)
         self._listener = threading.Thread(target=self._listen, daemon=True)
         self._listener.start()
 
     def _log_path(self) -> Path:
-        return self.log_dir / f"{self.username}.log"
+        return self.log_dir / (self._log_name or f"{self.username}.log")
 
     def _open_log(self, password: str) -> None:
         try:
