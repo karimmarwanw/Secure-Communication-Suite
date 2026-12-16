@@ -201,15 +201,30 @@ def test_chat_keeps_working_after_a_rekey(join):
     assert adam.channel.recv()["text"] == "works"
 
 
-def test_slow_user_is_dropped_and_does_not_block_the_others(join, monkeypatch):
+@pytest.mark.parametrize("like_windows", [False, True])
+def test_slow_user_is_dropped_and_does_not_block_the_others(
+    join, monkeypatch, caplog, like_windows
+):
     monkeypatch.setattr(server_module, "MAX_WAITING_MESSAGES", 3)
-    adam, karim, _slow = join("adam"), join("karim"), join("slow")  # slow never reads
-    for i in range(3000):
+    if like_windows:  # on Windows, closing a socket does not wake the thread waiting on it
+        monkeypatch.setattr(server_module, "disconnect", lambda sock: None)
+    adam, karim, slow = join("adam"), join("karim"), join("slow")  # slow never reads
+    # How many messages it takes depends on the system's socket buffers: send until dropped.
+    deadline = time.monotonic() + 30
+    i = 0
+    while time.monotonic() < deadline:
         adam.chat(f"{i:05}" + "x" * 9_000)
         assert karim.channel.recv()["text"].startswith(f"{i:05}")
         if i % 50 == 0 and "slow" not in adam.users():
+            if not like_windows:  # the connection was really closed (a timeout is not)
+                with pytest.raises(ConnectionError):
+                    while True:
+                        slow.channel.recv()
             return
-    pytest.fail("the slow user is still connected")
+        i += 1
+    if "too slow" in caplog.text:
+        pytest.fail("the server dropped slow but still lists it online")
+    pytest.fail("the server never dropped slow")
 
 
 # ------------------------------------------------------------------ not logged in
