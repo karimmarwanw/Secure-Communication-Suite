@@ -22,21 +22,25 @@ import json
 import socket
 import struct
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from Crypto.Random import get_random_bytes
 
+from scs.auth import sessions as sessions_module
+from scs.auth import userstore as userstore_module
 from scs.auth.sessions import SessionManager
 from scs.auth.userstore import UserStore
+from scs.config import LOCKOUT_SECONDS, MAX_FAILED_LOGINS, SESSION_TOKEN_TTL_SECONDS
 from scs.crypto.asymmetric import fingerprint, sign
-from scs.crypto.hashing import sha256
+from scs.crypto.hashing import sha256, sha256_hex
 from scs.errors import AuthenticationError, IntegrityError, ProtocolError
 from scs.keymgmt.exchange import unwrap_session_key
 from scs.keymgmt.keystore import KeyStore, KnownHosts
 from scs.net.client import ChatClient
 from scs.net.framing import recv_frame, send_frame
-from scs.net.protocol import NONCE_BYTES, VERSION
+from scs.net.protocol import CHAT, NONCE_BYTES, USERS, VERSION
 from scs.net.server import ChatServer
 
 SERVER_PASSWORD = "server-password-1"  # the KeyStore password, as in conftest.running_server
@@ -201,6 +205,41 @@ def _b64(data):
     return base64.b64encode(data).decode("ascii")
 
 
+class _Clock:
+    """Stands in for the `time` module of one server module, so a test can jump ahead
+    (past a lockout or a token's lifetime) without waiting. Only that module is fooled."""
+
+    def __init__(self):
+        self.offset = 0.0
+
+    def time(self):
+        return time.time() + self.offset
+
+    def advance(self, seconds):
+        self.offset += seconds
+
+
+_NO_TOKEN = object()  # leave the "token" field out of the message completely
+
+
+def _send_raw(client, kind, token, **fields):
+    """Send a request with any token the attacker likes, through the client's real
+    encrypted channel (a normal ChatClient only ever sends the token it was given)."""
+    msg = {"type": kind, **fields}
+    if token is not _NO_TOKEN:
+        msg["token"] = token
+    client._connected().send(msg)
+
+
+def _next(client):
+    """The next message the server sends to this client (waits at most 10 seconds)."""
+    return client._connected().recv()
+
+
+def _chat_fields(text, to=None):
+    return {"to": to, "text": text, "sha256": sha256_hex(text.encode("utf-8"))}
+
+
 # ------------------------------------------------------------------ fixtures
 
 
@@ -241,6 +280,22 @@ def start_server(tmp_path):
 def pool():
     with ThreadPoolExecutor() as executor:
         yield executor
+
+
+@pytest.fixture
+def new_client(running_server, known_hosts):
+    """Makes ChatClients connected straight to running_server and closes them after."""
+    clients = []
+
+    def make():
+        client = ChatClient(running_server.host, running_server.port, known_hosts=known_hosts)
+        client.connect()
+        clients.append(client)
+        return client
+
+    yield make
+    for client in clients:
+        client.close()
 
 
 def _visit(wire, known_hosts):
@@ -357,3 +412,108 @@ def test_password_not_in_traffic(wire, known_hosts):
     for secret in (PASSWORD, WRONG_PASSWORD, token):
         for form in (secret.encode("utf-8"), secret.encode("utf-8").hex().encode("ascii")):
             assert not any(form in part for part in readable), f"{secret!r} is on the wire"
+
+
+# ------------------------------------------------------------------ 4. chat before login
+
+
+@pytest.mark.parametrize(
+    "token",
+    [_NO_TOKEN, None, "", "made-up-token", 12345],
+    ids=["no-token", "null", "empty", "made-up", "not-a-string"],
+)
+def test_chat_before_login_rejected(token, new_client):
+    """An attacker connects (the handshake is open to anyone) but never logs in, then sends
+    chat messages with no token or a made-up one. Every request must get AUTH_FAIL and reach
+    nobody. The connection stays usable: once the same client logs in, it can chat."""
+    sara = new_client()
+    sara.register("sara", PASSWORD)
+    sara.login("sara", PASSWORD)  # online: she would get any message that slips through
+
+    mallory = new_client()
+    for to in (None, "sara"):  # to everyone, and to sara only
+        _send_raw(mallory, CHAT, token, **_chat_fields("fake news", to=to))
+        assert _next(mallory)["type"] == "AUTH_FAIL"
+    _send_raw(mallory, USERS, token)  # not even the list of who is online
+    reply = _next(mallory)
+    assert reply["type"] == "AUTH_FAIL"
+    assert "users" not in reply
+
+    mallory.register("mallory", PASSWORD)
+    mallory.login("mallory", PASSWORD)
+    mallory.send_chat("hi sara", to="sara")
+    # Messages to sara go through one queue in order, so if any "fake news" had been
+    # passed on, she would get it before this one.
+    msg = _next(sara)
+    assert (msg["type"], msg["from"], msg["text"]) == ("BROADCAST", "mallory", "hi sara")
+
+
+# ------------------------------------------------------------------ 5. guessing passwords
+
+
+def test_wrong_password_and_lockout_over_network(new_client, running_server, monkeypatch):
+    """An attacker guesses sara's password over the network, opening a new connection for
+    each guess. Every wrong guess gets the same answer as an unknown username. After
+    MAX_FAILED_LOGINS guesses the account is locked: even the right password is refused,
+    with that same answer, until LOCKOUT_SECONDS have passed."""
+    clock = _Clock()
+    monkeypatch.setattr(userstore_module, "time", clock)
+    new_client().register("sara", PASSWORD)
+
+    with pytest.raises(AuthenticationError) as unknown_user:
+        new_client().login("nobody", PASSWORD)
+    same_answer = str(unknown_user.value)
+
+    for _ in range(MAX_FAILED_LOGINS):
+        with pytest.raises(AuthenticationError) as guess:
+            new_client().login("sara", WRONG_PASSWORD)  # reconnecting resets nothing
+        assert str(guess.value) == same_answer
+
+    # Locked. The answer does not say so, so the attacker learns nothing from it.
+    for wait in (0, LOCKOUT_SECONDS - 5):
+        clock.advance(wait)
+        with pytest.raises(AuthenticationError) as locked:
+            new_client().login("sara", PASSWORD)
+        assert str(locked.value) == same_answer
+
+    clock.advance(10)  # the lockout is over: sara can log in again
+    token = new_client().login("sara", PASSWORD)
+    assert running_server.sessions.validate(token) == "sara"
+
+
+# ------------------------------------------------------------------ 8. expired token
+
+
+def test_expired_token_rejected(new_client, running_server, monkeypatch):
+    """A token stops working SESSION_TOKEN_TTL_SECONDS after login: on the connection
+    that got it, and on any other one (an attacker who found the token somewhere). Nothing
+    sent with it reaches anyone, and logging in again gives a new token, not the old one."""
+    clock = _Clock()
+    monkeypatch.setattr(sessions_module, "time", clock)
+    sara, karim = new_client(), new_client()
+    for client, name in ((sara, "sara"), (karim, "karim")):
+        client.register(name, PASSWORD)
+    old_token = sara.login("sara", PASSWORD)
+    karim.login("karim", PASSWORD)
+    sara.send_chat("before")
+    assert _next(karim)["text"] == "before"  # the token works while it is fresh
+
+    clock.advance(SESSION_TOKEN_TTL_SECONDS + 1)
+    sara.send_chat("after expiry")
+    assert _next(sara)["type"] == "AUTH_FAIL"
+    sara.request_users()
+    assert _next(sara)["type"] == "AUTH_FAIL"
+    thief = new_client()
+    _send_raw(thief, CHAT, old_token, **_chat_fields("from the thief"))
+    assert _next(thief)["type"] == "AUTH_FAIL"
+
+    # Both log in again (karim's token expired too). The old token stays dead.
+    karim.login("karim", PASSWORD)
+    new_token = sara.login("sara", PASSWORD)
+    assert new_token != old_token
+    _send_raw(thief, CHAT, old_token, **_chat_fields("from the thief"))
+    assert _next(thief)["type"] == "AUTH_FAIL"
+    sara.send_chat("new login")
+    # In order, so karim would see "after expiry" or the thief's message first if they
+    # had been passed on.
+    assert _next(karim)["text"] == "new login"
