@@ -14,7 +14,7 @@ from scs.auth.userstore import UserStore
 from scs.crypto.hashing import sha256_hex, verify_sha256
 from scs.errors import AuthenticationError, IntegrityError, ProtocolError, SCSError
 from scs.keymgmt.keystore import KeyStore
-from scs.net.framing import disconnect
+from scs.net.framing import disconnect, finish_and_drain
 from scs.net.protocol import (
     AUTH_FAIL,
     BROADCAST,
@@ -165,6 +165,7 @@ class ChatServer:
             sock.close()
 
     def _receive_loop(self, client: _Client) -> None:
+        refused = False
         try:
             while True:
                 try:
@@ -173,9 +174,12 @@ class ChatServer:
                     client.channel.send({"type": AUTH_FAIL, "reason": str(exc)})
         except ProtocolError as exc:
             client.refuse(str(exc))
+            refused = True
             raise
         finally:
             self._set_offline(client)
+            if refused:  # so the ERROR is not lost when the client had sent more after it
+                finish_and_drain(client.channel.sock)
             client.close()
 
     def _handle(self, client: _Client, msg: dict) -> None:

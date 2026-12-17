@@ -18,6 +18,7 @@
 ## How to write
 
 - **Headings:** `#`, `##` and `###`. Do not type section numbers; the build adds them. Write normal headings, not the phase questions; your text answers them.
+- **Writer:** a line `Byline: Written by <your name>` under your heading shows, in small grey italics, who wrote the section.
 - **Text:** paragraphs are separated by a blank line. Use `**bold**`, `*italic*` and `` `code` ``.
 - **Lists:** `- item` or `1. item`.
 - **Tables:** a line `Table: caption`, then a Markdown table. The first row is the header. Write `\|` for a `|` inside a cell.

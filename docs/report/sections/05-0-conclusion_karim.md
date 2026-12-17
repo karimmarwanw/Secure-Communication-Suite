@@ -10,9 +10,9 @@ The aim of the project was to implement the main cryptographic techniques and to
 4. **Key management.** No private key is stored in plain text, every connection gets new channel keys, the server key can be rotated, and a changed server key is detected before the client sends anything.
 5. **Authentication.** Passwords are stored only as salted PBKDF2-HMAC-SHA256 hashes with 600,000 iterations, users can instead log in by signing a single-use challenge, and an account is locked for 5 minutes after 5 failed logins.
 6. **Internet services security.** Neither passwords, messages nor tokens can be read from the traffic, and changed, replayed, reordered and reflected messages are refused, as the attack tests show over real connections.
-7. **Quality.** 577 automated tests cover 95% of the code, and they ran automatically on every change.
+7. **Quality.** 579 automated tests cover 95% of the code, and they ran automatically on every change.
 
-The remaining weaknesses, no forward secrecy, a server that can read the messages and trust on first use, are consequences of choices made to keep the design simple, not errors, and they are described in the limitations.
+The remaining weaknesses (no forward secrecy, a server that can read the messages, and trust on first use) are consequences of choices made to keep the design simple, not errors, and they are described in the limitations.
 
 ## Lessons Learned
 

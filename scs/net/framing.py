@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import time
 
 from scs.config import MAX_FRAME_BYTES
 from scs.errors import ProtocolError
@@ -44,6 +45,23 @@ def disconnect(sock: socket.socket) -> None:
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass  # already disconnected
+
+
+def finish_and_drain(sock: socket.socket, seconds: float = 1.0) -> None:
+    """Stop sending, then read and drop what the peer still sends, for at most `seconds`.
+
+    Call it before closing a socket after a last reply. Closing a socket that still holds
+    unread data resets the connection, and on Windows the peer then loses the data it has
+    received but not read yet, such as that reply."""
+    deadline = time.monotonic() + seconds
+    try:
+        sock.shutdown(socket.SHUT_WR)
+        while (left := deadline - time.monotonic()) > 0:
+            sock.settimeout(left)
+            if not sock.recv(65536):
+                return  # the peer closed too
+    except OSError:
+        pass  # timed out or already disconnected: close() now
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:

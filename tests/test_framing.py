@@ -8,7 +8,7 @@ import pytest
 
 from scs.config import MAX_FRAME_BYTES
 from scs.errors import ProtocolError
-from scs.net.framing import recv_frame, send_frame
+from scs.net.framing import finish_and_drain, recv_frame, send_frame
 from tests.helpers import DEEP_JSON, HUGE_NUMBER_JSON
 
 
@@ -138,3 +138,19 @@ def test_peer_closed_mid_frame(pair):
     a.close()
     with pytest.raises(ConnectionError):
         recv_frame(b)
+
+
+def test_last_reply_arrives_although_the_peer_sent_more(pair):
+    """The server answers a bad frame with an ERROR and hangs up, while the client's next
+    frame is still unread. Closing a socket with unread data resets the connection, and on
+    Windows the client then loses the ERROR. finish_and_drain reads the rest first."""
+    server, client = pair
+    send_frame(client, {"type": "CHAT", "seq": 2})
+    send_frame(client, {"type": "CHAT", "seq": 1})  # still unread when the server hangs up
+    recv_frame(server)
+    send_frame(server, {"type": "ERROR", "reason": "bad seq"})
+    finish_and_drain(server, seconds=0.2)
+    server.close()
+    assert recv_frame(client) == {"type": "ERROR", "reason": "bad seq"}
+    with pytest.raises(ConnectionError, match="peer closed"):  # a clean end, not a reset
+        recv_frame(client)

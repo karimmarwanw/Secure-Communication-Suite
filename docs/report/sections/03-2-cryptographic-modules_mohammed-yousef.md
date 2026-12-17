@@ -26,7 +26,7 @@ It also uses a 32-byte key instead of the skeleton's 16 bytes. A matching `Decry
 
 The public-key module, `scs/crypto/asymmetric.py`, is what lets two computers that share no secret start a secure conversation, and what lets each of them check who is on the other side. In the suite it has three roles.
 
-**Delivering keys.** At the start of every connection the client creates a random 32-byte AES key and encrypts it with the server's public key using RSA-OAEP (`rsa_encrypt`). Only the server's private key can decrypt it (`rsa_decrypt`), so an eavesdropper who records the handshake learns nothing about the key. Mohammed's `hybrid_encrypt` uses the same function to protect data longer than one RSA block: AES-GCM encrypts the data and RSA-OAEP encrypts only the AES key.
+**Delivering keys.** At the start of every connection the client creates a random 32-byte AES key and encrypts it with the server's public key using RSA-OAEP (`rsa_encrypt`). Only the server's private key can decrypt it (`rsa_decrypt`), so an eavesdropper who records the handshake learns nothing about the key. `hybrid_encrypt`, described with the block cipher module, uses the same function for the AES key it creates.
 
 **Proving identity.** `sign` and `verify_signature` implement RSA-PSS. The server signs a SHA-256 hash of the handshake to prove that it owns its private key, and a user signs a login challenge to prove that they own theirs. A fake server can copy the real server's public key, but it cannot produce this signature.
 

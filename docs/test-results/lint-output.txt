@@ -1,5 +1,5 @@
 # ruff check . && black --check .   (the same checks as CI)
-# commit b1b234b (main, 16 Dec 2026)
+# 17 Dec 2026, branch docs/finalize-report (main f8583dd + the Windows fix), Python 3.11.15, Windows 11
 
 All checks passed!
 All done! ✨ 🍰 ✨

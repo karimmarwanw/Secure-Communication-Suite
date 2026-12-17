@@ -10,6 +10,7 @@ type them. The Markdown understood is small on purpose:
     a paragraph, over one or more lines             blank line between paragraphs
     - bullet / 1. numbered item
     > a note (shown in a yellow box; use it for "To do")
+    Byline: Written by Name                         under a heading: who wrote the section
     **bold**, *italic*, `code`
     ```  code block  ```                            keep excerpts under 15 lines
     Table: caption, then a | table |               the first row is the header; \\| in a cell
@@ -300,6 +301,16 @@ class Builder:
             if i < len(lines) - 1:
                 run.add_break(WD_BREAK.LINE)
 
+    def byline(self, text: str) -> None:
+        """Who wrote the section: small grey italics, on the same page as the text after it."""
+        paragraph = self.doc.add_paragraph()
+        paragraph.paragraph_format.keep_with_next = True
+        paragraph.paragraph_format.space_before = Pt(0)
+        paragraph.paragraph_format.space_after = Pt(6)
+        add_text(paragraph, text, size=9.5)
+        for run in paragraph.runs:
+            run.italic, run.font.color.rgb = True, GREY
+
     def caption(self, text: str) -> None:
         paragraph = self.doc.add_paragraph()
         paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -390,6 +401,9 @@ class Builder:
             elif stripped.startswith("Table: "):
                 flush()
                 caption = stripped.removeprefix("Table: ")
+            elif stripped.startswith("Byline: "):
+                flush()
+                self.byline(stripped.removeprefix("Byline: "))
             elif stripped.startswith("|"):
                 flush()
                 rows = []

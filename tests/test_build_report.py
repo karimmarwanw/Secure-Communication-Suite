@@ -51,3 +51,12 @@ def test_table_cells_keep_an_escaped_bar(tmp_path):
     doc, _ = build(tmp_path)
     assert doc.tables[0].cell(0, 0).text == "Name"
     assert doc.tables[0].cell(1, 0).text == "SCS1|C2S"
+
+
+def test_byline_names_the_writer_and_stays_with_the_text(tmp_path):
+    doc, texts = build(tmp_path, "## Part\n\nByline: Written by Yousef Waleed\n\nSome text.\n")
+    assert "Written by Yousef Waleed" in texts
+    assert not any(t.startswith("Byline:") for t in texts)
+    byline = next(p for p in doc.paragraphs if p.text == "Written by Yousef Waleed")
+    assert byline.paragraph_format.keep_with_next  # never alone at the bottom of a page
+    assert all(run.italic for run in byline.runs)
